@@ -103,8 +103,9 @@ that order (it weighs difficulty, importance, mastery, and retention); this
 tool only reads it, never writes it, and it is empty until the agent maintains
 it. This is a heuristic over repository text, not a scheduler: it performs no
 write, no Git operation, and no external-system request, and it never
-fabricates a due date from an unparseable or absent marker. Dates are compared
-in UTC, so near-midnight boundaries are advisory.
+fabricates a due date from an unparseable or absent marker. Dates use the learner's
+calendar day in the IANA time zone set by `automation.time_zone`. Missing or
+invalid zones and numeric offsets such as `+08:00` fall back to UTC.
 
 ## Client learning panel
 

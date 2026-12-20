@@ -317,9 +317,31 @@ async function hashedStateFiles(root) {
   return items
 }
 
-function todayString(now) {
+function reviewTimeZone(config) {
+  // A flush-left YAML comment does not end the automation mapping.
+  const block = indentedBlock(config?.replace(/^#.*$/gm, ''), 'automation')
+  // A time_zone nested under jobs does not set the learner calendar.
+  const indent = block?.match(/^( +)[^\s#]/m)?.[1]
+  if (!indent) return null
+  const setting = block.match(new RegExp(`^${indent}time_zone[ \\t]*:(.*)$`, 'm'))
+  return yamlScalar(setting?.[1])
+}
+
+function todayString(now, timeZone) {
   const date = now instanceof Date ? now : new Date(now)
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
+  // Intl also accepts numeric offsets, but the protocol requires a named zone.
+  if (timeZone && !/^[+-]/.test(timeZone)) {
+    try {
+      const parts = new Intl.DateTimeFormat('en', {
+        timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts(date)
+      const { year, month, day } = Object.fromEntries(parts.map(part => [part.type, part.value]))
+      return `${year}-${month}-${day}`
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+    }
+  }
+  return date.toISOString().slice(0, 10)
 }
 
 function parseDateToken(line) {
@@ -341,7 +363,7 @@ function findDueMarker(text) {
   return null
 }
 
-async function dueReviewState(root, now) {
+async function dueReviewState(root, today) {
   const reviewFiles = await subjectFiles(root, 'reviews')
   const modelFiles = await subjectFiles(root, 'models')
   const gapFiles = await subjectFiles(root, 'knowledge-gaps')
@@ -353,7 +375,6 @@ async function dueReviewState(root, now) {
   const due = []
   const upcoming = []
   let noSignal = 0
-  const today = todayString(now)
   for (const target of targets) {
     const text = await safeRead(root, target.path)
     if (text === null) continue
@@ -552,7 +573,8 @@ export async function inspectWorkspace(root = process.cwd(), now = new Date()) {
     contents[path] = text
   }
   const activeGoals = await goalPaths(root)
-  const dueState = await dueReviewState(root, now)
+  const timeZone = reviewTimeZone(contents['gitlearnos.yml'])
+  const dueState = await dueReviewState(root, todayString(now, timeZone))
   const gapFiles = await subjectFiles(root, 'knowledge-gaps')
   const queue = await validateQueue(canonicalRoot, parseQueue(contents['dashboard.md']))
   const configuredMode = parseSetting(contents['gitlearnos.yml'], 'mode')
@@ -608,7 +630,7 @@ export async function inspectWorkspace(root = process.cwd(), now = new Date()) {
       'Read-only scan; no file write, Git commit, RAG request, or scheduler request was performed.',
       'Reported markers are repository text, not independent verification; externallyVerified requires a machine receipt under .gitlearnos/receipts/, which is historical operation evidence rather than a current provider-health check.',
       `Files over ${MAX_FILE_BYTES} bytes, symlink escapes, and directory entries beyond ${MAX_DIRECTORY_ENTRIES} are ignored.`,
-      'dueReview is derived from explicit next-review/next-check dates in review, model, and knowledge-gap files (compared in UTC, so near-midnight boundaries are advisory); files without a parseable date are counted as noSignal, never guessed.',
+      'dueReview is derived from explicit next-review/next-check dates in review, model, and knowledge-gap files (compared using automation.time_zone, falling back to UTC if missing or invalid); files without a parseable date are counted as noSignal, never guessed.',
       'dueReview, reviewFiles, knowledgeGaps, and contentHashes are evidence inputs, not a priority ranking; contentHashes is utf8 SHA-256 of current file contents for controlled learning_apply updates (not Git blob SHA); only the main agent maintains the ordered dashboard queue from the learner goal and relevant evidence.',
       'queue is the agent-maintained dashboard Next up list read verbatim in order; it is empty until the agent maintains it, and this tool never writes it.',
       'persistence reports only the observed Git boundary, RAG reports configuration or receipt evidence, and mastery remains unknown until the main agent evaluates traceable independent learning evidence; none implies another.',

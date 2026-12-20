@@ -428,6 +428,49 @@ test('client hides an unmaintained learner queue and collapses after every actio
   assert.doesNotMatch(client, /暂无内容|当前为自动收集/)
 })
 
+test('dueReview uses the configured local calendar date and falls back to UTC', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'gitlearnos-zone-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dir = join(root, 'subjects/math/reviews')
+  await mkdir(dir, { recursive: true })
+  for (const [zone, now, dueOn, due] of [
+    ['Asia/Shanghai', '2025-12-31T15:59:59Z', '2026-01-01', false],
+    ['Asia/Shanghai', '2025-12-31T16:00Z', '2026-01-01', true],
+    ['Asia/Shanghai', '2025-12-31T23:00Z', '2026-01-01', true],
+    ['America/New_York', '2026-01-01T04:30Z', '2026-01-01', false],
+    ['America/New_York', '2026-07-01T04:30Z', '2026-07-01', true],
+    ['UTC', '2025-12-31T23:00Z', '2026-01-01', false],
+    ['+08:00', '2025-12-31T16:00Z', '2026-01-01', false],
+    ['Invalid/Zone', '2025-12-31T23:00Z', '2026-01-01', false],
+    ['', '2025-12-31T23:00Z', '2026-01-01', false],
+  ]) {
+    await writeFile(join(root, 'gitlearnos.yml'), zone ? 'automation:\n  time_zone: "' + zone + '"\n' : '')
+    await writeFile(join(dir, 'review.md'), 'Next review: ' + dueOn)
+    const { dueReview } = await inspectWorkspace(root, new Date(now))
+    assert.equal(dueReview.due.length, Number(due), zone)
+    assert.equal(dueReview.upcoming.length, Number(!due), zone)
+  }
+})
+
+test('dueReview ignores job time zones when choosing the learner calendar', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'gitlearnos-job-zone-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dir = join(root, 'subjects/math/reviews')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'review.md'), 'Next review: 2026-01-01')
+  for (const [job, learner, due] of [
+    ['UTC', '# Learner calendar\n  time_zone: Asia/Shanghai\n', true],
+    ['Asia/Shanghai', '', false],
+    ['America/New_York', '  time_zone: Asia/Shanghai\n', true],
+  ]) {
+    const config = 'automation:\n  jobs:\n    maintenance:\n      time_zone: ' + job + '\n' + learner
+    await writeFile(join(root, 'gitlearnos.yml'), config)
+    const { dueReview } = await inspectWorkspace(root, new Date('2025-12-31T23:00Z'))
+    assert.equal(dueReview.due.length, Number(due), config)
+    assert.equal(dueReview.upcoming.length, Number(!due), config)
+  }
+})
+
 test('learning_apply commits typed records and a dashboard projection in one commit', async () => {
   const root = await learnerRepo('safe-auto')
   const baseRevision = await head(root)
